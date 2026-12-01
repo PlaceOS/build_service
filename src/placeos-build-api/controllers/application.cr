@@ -64,11 +64,11 @@ module PlaceOS::Api
 
     @[AC::Route::Filter(:before_action, except: [:index, :version, :task_status, :monitor, :cancel])]
     def get_default_branch(url : String, branch : String?, arch : String?, commit : String?)
-      params["arch"] = Api.arch unless arch.presence
+      query_params["arch"] = Api.arch unless arch.presence
       if branch.nil? || commit.nil?
         repo = Api.repository(url, branch, username, password)
-        params["branch"] = repo.default_branch if branch.nil?
-        params["commit"] = repo.commits(params["branch"], depth: 1).first.hash if commit.nil?
+        query_params["branch"] = repo.default_branch if branch.nil?
+        query_params["commit"] = repo.commits(params["branch"], depth: 1).first.hash if commit.nil?
       end
     end
 
