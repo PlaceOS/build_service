@@ -135,9 +135,37 @@ module PlaceOS::Api
       return if result.status.success? || output.includes?("Dependencies are satisfied")
 
       # Otherwise install shards
-      Log.info { "Installing shards" }
-      result = RunFrom.run_from(repository_path, "shards", {"--no-color", "install", "--ignore-crystal-version", "--production"})
+      result = with_shards_cache_lock do
+        Log.info { "Installing shards" }
+        RunFrom.run_from(repository_path, "shards", {"--no-color", "install", "--ignore-crystal-version", "--production"})
+      end
       raise Api::Error::CompileError.new(result.output.to_s) unless result.status.success?
+    end
+
+    # The shards cache (git mirrors of every dependency) is shared by all
+    # builds. Concurrent `shards install` runs race on it: two installs cloning
+    # the same new dependency fail with "destination path ... already exists",
+    # and an install can read a mirror that another is still fetching.
+    #
+    # An exclusive `flock` on a file in the cache serializes installs across
+    # fibers, threads and worker processes (`-w`), and is released by the
+    # kernel if the holder dies. Each call opens its own file descriptor,
+    # which `flock` requires to exclude callers within the same process too.
+    # Only the install is serialized, compilation still runs in parallel.
+    private def with_shards_cache_lock(&)
+      cache = shards_cache_path
+      Dir.mkdir_p(cache)
+      File.open(File.join(cache, ".placeos-build.lock"), "a") do |lock|
+        Log.debug { "waiting for shards cache lock" }
+        lock.flock_exclusive { yield }
+      end
+    end
+
+    # Mirrors how shards resolves its cache directory
+    private def shards_cache_path : String
+      ENV["SHARDS_CACHE_PATH"]?.presence ||
+        ENV["XDG_CACHE_HOME"]?.presence.try { |cache| File.join(cache, "shards") } ||
+        File.join(Path.home, ".cache", "shards")
     end
 
     private def wait_for_compilation(executable : String, &)
