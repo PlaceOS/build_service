@@ -5,14 +5,20 @@ require "./utils"
 require "./persistence"
 
 module PlaceOS::Api
-  class_getter task_runner = TaskRunner.new(PARALELL_JOBS)
+  class_property task_runner = TaskRunner.new(PARALELL_JOBS)
   class_getter task_lock = Mutex.new
 
   def self.on_start
     task_runner.start
+    recover_incomplete_tasks
+  end
+
+  # Re-queues tasks that were still pending when the service last stopped and
+  # cancels those that were mid-compilation, as their work was lost.
+  def self.recover_incomplete_tasks(runner : TaskRunner = task_runner) : Nil
     Api.get_incomplete_tasks.each do |task|
       case task.state
-      when .pending? then task_runner.add_task(task)
+      when .pending? then runner.add_task(task)
       when .running? then Api.update_status(task.id, State::Cancelled, "Job cancelled due to process kill")
       end
     end

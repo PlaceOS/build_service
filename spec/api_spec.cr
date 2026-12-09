@@ -78,7 +78,8 @@ module PlaceOS::Api
         t1 = TaskStatus.from_json(resp.body)
         t2 = TaskStatus.from_json(second.body)
 
-        t1.should eq(t2)
+        # the same task, though it may have started running between requests
+        t2.id.should eq(t1.id)
 
         task = TaskStatus.from_json(resp.body)
         location = "#{namespace}/#{Api.arch}/task/#{task.id}"
@@ -137,19 +138,21 @@ module PlaceOS::Api
         prms = HTTP::Params{
           "url"    => "https://github.com/placeos/private-drivers",
           "branch" => "master",
-          "commit" => "abcxyzaa",
+          "commit" => "duplicaterequest",
         }
 
-        resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
-        resp.status_code.should eq 202
+        with_paused_task_runner do
+          resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
+          resp.status_code.should eq 202
 
-        task = TaskStatus.from_json(resp.body)
+          task = TaskStatus.from_json(resp.body)
 
-        # send same request again
-        resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
-        resp.status_code.should eq 202
-        task2 = TaskStatus.from_json(resp.body)
-        task2.id.should eq(task.id)
+          # send same request again
+          resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
+          resp.status_code.should eq 202
+          task2 = TaskStatus.from_json(resp.body)
+          task2.id.should eq(task.id)
+        end
       end
 
       it "should supersede a pending task when a force=true request arrives" do
@@ -159,44 +162,69 @@ module PlaceOS::Api
           "commit" => "supersededforce",
         }
 
-        resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
-        resp.status_code.should eq 202
-        original = TaskStatus.from_json(resp.body)
+        with_paused_task_runner do
+          resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
+          resp.status_code.should eq 202
+          original = TaskStatus.from_json(resp.body)
 
-        forced_prms = prms.dup
-        forced_prms["force"] = "true"
-        resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{forced_prms}")
-        resp.status_code.should eq 202
-        forced = TaskStatus.from_json(resp.body)
+          forced_prms = prms.dup
+          forced_prms["force"] = "true"
+          resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{forced_prms}")
+          resp.status_code.should eq 202
+          forced = TaskStatus.from_json(resp.body)
 
-        forced.id.should_not eq(original.id)
+          forced.id.should_not eq(original.id)
 
-        original_status = Api.task_status(original.id).not_nil!
-        original_status.state.should eq(Api::State::Cancelled)
-        original_status.message.should eq("Superseded by forced compile request")
+          original_status = Api.task_status(original.id).not_nil!
+          original_status.state.should eq(Api::State::Cancelled)
+          original_status.message.should eq("Superseded by forced compile request")
+        end
       end
 
       it "should return a list of pending jobs" do
-        0.upto(3) do |i|
-          prms = HTTP::Params{
-            "url"    => "https://github.com/placeos/private-drivers",
-            "branch" => "master",
-            "commit" => "abcxyzaa#{i}",
-          }
-          client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
+        with_paused_task_runner do
+          ids = 0.upto(3).map do |i|
+            prms = HTTP::Params{
+              "url"    => "https://github.com/placeos/private-drivers",
+              "branch" => "master",
+              "commit" => "pendinglist#{i}",
+            }
+            resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
+            resp.status_code.should eq 202
+            TaskStatus.from_json(resp.body).id
+          end.to_a
+
+          resp = client.get("#{namespace}/monitor")
+          resp.status_code.should eq 200
+          queue = Array(TaskStatus).from_json(resp.body).map(&.id)
+          ids.each { |id| queue.should contain(id) }
         end
-        resp = client.get("#{namespace}/monitor")
-        resp.status_code.should eq 200
-        queue = Array(TaskStatus).from_json(resp.body)
-        queue.size.should be > 0
       end
 
       it "should handle undone jobs on startup" do
-        state = Api.get_incomplete_tasks.map { |t| {t.id, t.state} }
-        Api.on_start
-        pending, cancelled = state.partition { |_, s| s == Api::State::Pending }
-        cancelled.each { |c| Api.running?(c[0]).should be_false }
-        pending.each { |c| Api.running?(c[0]).should be_true }
+        repo = "https://github.com/placeos/private-drivers"
+        driver = "drivers/place/private_helper.cr"
+
+        # a task that was still queued when the service stopped
+        pending = Task.new(repo, "master", driver, Api.arch, "undonepending")
+        Api.add_job(pending)
+        pending.update_status
+
+        # a task that was mid-compilation when the service stopped
+        running = Task.new(repo, "master", driver, Api.arch, "undonerunning")
+        Api.add_job(running)
+        Api.update_status(running.id, running.checksum, Api::State::Running, "Compiling driver #{driver}")
+
+        # recover into a runner that is never started, so nothing runs
+        runner = TaskRunner.new(1)
+        Api.recover_incomplete_tasks(runner)
+
+        runner.has?(pending.id).should be_true
+        Api.task_status(pending.id).try(&.state).should eq(Api::State::Pending)
+
+        runner.has?(running.id).should be_false
+        Api.task_status(running.id).try(&.state).should eq(Api::State::Cancelled)
+        Api.task_status(running.id).try(&.message).should eq("Job cancelled due to process kill")
       end
 
       it "should return with 404 when cancelling a non pending jobs" do
@@ -216,23 +244,29 @@ module PlaceOS::Api
         prms = HTTP::Params{
           "url"    => "https://github.com/placeos/private-drivers",
           "branch" => "master",
-          "commit" => "abcxyzaa",
+          "commit" => "cancelpending",
           "force"  => "true",
         }
 
-        resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
-        resp.status_code.should eq 202
-        task = TaskStatus.from_json(resp.body)
+        with_paused_task_runner do
+          resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
+          resp.status_code.should eq 202
+          task = TaskStatus.from_json(resp.body)
 
-        code = TOTP.generate_number_string(Api::TOTP_SECRET)
-        auth_headers = HTTP::Headers{
-          "Authorization" => Base64.strict_encode(":#{code}"),
-        }
+          code = TOTP.generate_number_string(Api::TOTP_SECRET)
+          auth_headers = HTTP::Headers{
+            "Authorization" => Base64.strict_encode(":#{code}"),
+          }
 
-        resp = client.delete("#{namespace}/cancel/#{task.id}", headers: auth_headers)
-        status = JSON.parse(resp.body).as_h
-        status["status"].should eq("success")
-        status["message"].should eq("Job with id #{task.id} cancelled successfully")
+          resp = client.delete("#{namespace}/cancel/#{task.id}", headers: auth_headers)
+          resp.status_code.should eq 200
+          status = JSON.parse(resp.body).as_h
+          status["status"].should eq("success")
+          status["message"].should eq("Job with id #{task.id} cancelled successfully")
+
+          Api.task_status(task.id).try(&.state).should eq(Api::State::Cancelled)
+          Api.running?(task.id).should be_false
+        end
       end
     end
   end

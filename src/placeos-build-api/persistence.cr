@@ -4,11 +4,21 @@ require "sqlite3"
 module PlaceOS::Api
   DATABASE = "build.db"
 
-  def self.connection(&)
+  # Jobs are written from request fibers and task workers concurrently, possibly
+  # on different threads, and from every worker process (`-w`).
+  #   busy_timeout: wait for a competing writer's lock rather than failing
+  #                 immediately with "database is locked" (SQLITE_BUSY)
+  #   journal_mode: WAL lets readers proceed while a write is in progress
+  DATABASE_URI = "sqlite3:./#{DATABASE}?busy_timeout=10000&journal_mode=wal"
+
+  # A shared connection pool, rather than opening the database for every query
+  class_getter database : DB::Database = begin
     check_db
-    DB.open "sqlite3:./#{DATABASE}" do |db|
-      yield db
-    end
+    DB.open(DATABASE_URI)
+  end
+
+  def self.connection(&)
+    yield database
   end
 
   def self.add_job(task)
@@ -70,16 +80,14 @@ module PlaceOS::Api
     end
   end
 
+  # Idempotent, so concurrently starting worker processes can all run it
   def self.check_db
-    return if File.exists?(DATABASE)
     sqls = [
-      "create table jobs (id text primary key, checksum integer, repo text, branch text, source text, arch text, sha text, username text, password text, force integer, created timestamp default CURRENT_TIMESTAMP)",
-      "create table status(id text primary key, checksum integer, state integer, message text, updated_at timestamp default CURRENT_TIMESTAMP )",
+      "create table if not exists jobs (id text primary key, checksum integer, repo text, branch text, source text, arch text, sha text, username text, password text, force integer, created timestamp default CURRENT_TIMESTAMP)",
+      "create table if not exists status(id text primary key, checksum integer, state integer, message text, updated_at timestamp default CURRENT_TIMESTAMP )",
     ]
-    DB.open "sqlite3:./#{DATABASE}" do |db|
+    DB.open DATABASE_URI do |db|
       sqls.each { |sql| db.exec(sql) }
     end
   end
 end
-
-PlaceOS::Api.check_db
