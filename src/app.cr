@@ -57,15 +57,13 @@ OptionParser.parse(ARGV.dup) do |parser|
   end
 
   parser.on("-c URL", "--curl=URL", "Perform a basic health check by requesting the URL") do |url|
-    begin
-      response = HTTP::Client.get url
-      exit 0 if (200..499).includes? response.status_code
-      puts "health check failed, received response code #{response.status_code}"
-      exit 1
-    rescue error
-      error.inspect_with_backtrace(STDOUT)
-      exit 2
-    end
+    response = HTTP::Client.get url
+    exit 0 if (200..499).includes? response.status_code
+    puts "health check failed, received response code #{response.status_code}"
+    exit 1
+  rescue error
+    error.inspect_with_backtrace(STDOUT)
+    exit 2
   end
 
   parser.on("-d", "--docs", "Outputs OpenAPI documentation for this service") do
@@ -105,16 +103,11 @@ server = ActionController::Server.new(port, host)
 # Clustering using processes, there is no forking once crystal threads drop
 server.cluster(process_count, "-w", "--workers") if process_count != 1
 
-terminate = Proc(Signal, Nil).new do |signal|
-  puts " > terminating gracefully"
+# Shutdown gracefully on ctrl-c, or the term signal docker containers use
+Process.on_terminate do |reason|
+  puts " > terminating gracefully (#{reason})"
   spawn { server.close }
-  signal.ignore
 end
-
-# Detect ctr-c to shutdown gracefully
-# Docker containers use the term signal
-Signal::INT.trap &terminate
-Signal::TERM.trap &terminate
 
 # Start the Task Runner
 PlaceOS::Api.on_start

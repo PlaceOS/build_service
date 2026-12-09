@@ -36,8 +36,10 @@ module PlaceOS::Api
 
   def self.update_status(id, checksum, state, msg)
     connection do |db|
-      db.exec %( insert into status(id, checksum,state,message) values (?,?,?,?)
-                    on conflict(id) do update set state=excluded.state, message=excluded.message where id=excluded.id), id, checksum.to_i64, state.value, msg
+      db.exec <<-SQL, id, checksum.to_i64, state.value, msg
+        insert into status(id, checksum, state, message) values (?, ?, ?, ?)
+        on conflict(id) do update set state = excluded.state, message = excluded.message where id = excluded.id
+        SQL
     end
   end
 

@@ -274,11 +274,11 @@ module PlaceOS::Api
     end
 
     def has?(task_id : String, pending_only = false) : Bool
-      lock.synchronize {
+      lock.synchronize do
         task = tasks.any? { |t| t.id == task_id }
         return task if pending_only
         task || running.includes?(task_id)
-      }
+      end
     end
 
     def cancel_task(task_id : String) : Nil

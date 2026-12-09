@@ -18,24 +18,22 @@ module PlaceOS::Api::RunFrom
     # `Fiber::ExecutionContext::Parallel` scheduler, whose `#spawn` raises on
     # `same_thread: true` — which failed every driver compile.
     spawn do
-      begin
-        process = Process.new(
-          command,
-          **rest,
-          args: args,
-          input: Process::Redirect::Close,
-          output: output,
-          error: output,
-          chdir: path,
-        )
+      process = Process.new(
+        command,
+        **rest,
+        args: args,
+        input: Process::Redirect::Close,
+        output: output,
+        error: output,
+        chdir: path,
+      )
 
-        status = process.as(Process).wait
-        channel.send(status) unless channel.closed?
-      rescue e
-        # Surface launch failures (missing binary, chdir errors, EMFILE on
-        # pipe()) immediately rather than making the caller wait out `timeout`.
-        channel.send(e) rescue nil
-      end
+      status = process.as(Process).wait
+      channel.send(status) unless channel.closed?
+    rescue e
+      # Surface launch failures (missing binary, chdir errors, EMFILE on
+      # pipe()) immediately rather than making the caller wait out `timeout`.
+      channel.send(e) rescue nil
     end
 
     select

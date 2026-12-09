@@ -123,7 +123,9 @@ module PlaceOS::Api
           json.has_key?(k).should be_true
         end
 
-        json["url"].as_s.starts_with?(PlaceOS::Api::AWS_S3_ENDPOINT.not_nil!).should be_true
+        endpoint = PlaceOS::Api::AWS_S3_ENDPOINT
+        endpoint.should_not be_nil
+        json["url"].as_s.should start_with(endpoint.to_s)
         # compiled driver should return metadata
         resp = client.get("#{namespace}/metadata/#{uri}?#{params}")
         resp.status_code.should eq 200
@@ -175,9 +177,9 @@ module PlaceOS::Api
 
           forced.id.should_not eq(original.id)
 
-          original_status = Api.task_status(original.id).not_nil!
-          original_status.state.should eq(Api::State::Cancelled)
-          original_status.message.should eq("Superseded by forced compile request")
+          original_status = Api.task_status(original.id)
+          original_status.try(&.state).should eq(Api::State::Cancelled)
+          original_status.try(&.message).should eq("Superseded by forced compile request")
         end
       end
 
