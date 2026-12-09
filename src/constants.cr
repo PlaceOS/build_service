@@ -26,6 +26,12 @@ module PlaceOS::Api
   DEFAULT_TIMEOUT  = (ENV["TIMEOUT"]? || 300).to_i
   RECOMPILE_PREFIX = "RECOMPILE-"
 
+  # Comma separated list of git hosts builds may be requested from, i.e.
+  # `github.com,*.example.com`. When unset, any http(s) host is permitted.
+  GIT_ALLOWED_HOSTS = ENV["GIT_ALLOWED_HOSTS"]?.try(&.split(',').map(&.strip.downcase).reject(&.empty?)) || [] of String
+  # How long to wait when checking a git host is reachable before queuing a build
+  GIT_CONNECT_TIMEOUT = (ENV["GIT_CONNECT_TIMEOUT"]? || 5).to_i.seconds
+
   PARALELL_JOBS           = (ENV["PARALELL_JOBS"]? || 1).to_i
   ALLOWED_FAILED_ATTEMPTS = (ENV["ALLOWED_FAILED_ATTEMPTS"]? || 2).to_i
 

@@ -32,6 +32,22 @@ module PlaceOS::Api
         }.to_json)
       end
 
+      it "rejects builds from non-http(s) repositories with a 404" do
+        {"file:///etc", "/var/lib/repo", "ssh://github.com/placeos/drivers"}.each do |url|
+          prms = HTTP::Params{"url" => url, "branch" => "master", "commit" => "abcxyzaa"}
+          resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
+          resp.status_code.should eq 404
+          resp.body.should be_empty
+        end
+      end
+
+      it "rejects builds from unreachable repositories with a 404" do
+        prms = HTTP::Params{"url" => "http://127.0.0.1:1/placeos/drivers", "branch" => "master", "commit" => "abcxyzaa"}
+        resp = client.post("#{namespace}/#{Api.arch}/#{uri}?#{prms}")
+        resp.status_code.should eq 404
+        resp.body.should be_empty
+      end
+
       it "request to compile driver should handle git failure" do
         prms = HTTP::Params{
           "url"    => "https://github.com/placeos/private-drivers",

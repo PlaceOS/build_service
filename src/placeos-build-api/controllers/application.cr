@@ -62,6 +62,24 @@ module PlaceOS::Api
       response.headers["Date"] = HTTP.format_time(Time.utc)
     end
 
+    # Reject requests for repositories we won't build from with a bare 404, so
+    # probing clients learn nothing and never reach git or the task queue.
+    # NOTE:: must be defined before `get_default_branch` so it runs first
+    @[AC::Route::Filter(:before_action, except: [:index, :version, :task_status, :monitor, :cancel])]
+    def check_repository_url(url : String)
+      return if Api.valid_repository_url?(url)
+      Log.warn { {message: "rejected request for disallowed repository", repository: url} }
+      head :not_found
+    end
+
+    # A build would otherwise be accepted and only fail once git times out
+    @[AC::Route::Filter(:before_action, only: [:build])]
+    def check_repository_reachable(url : String)
+      return if Api.repository_reachable?(url)
+      Log.warn { {message: "rejected build for unreachable repository", repository: url} }
+      head :not_found
+    end
+
     @[AC::Route::Filter(:before_action, except: [:index, :version, :task_status, :monitor, :cancel])]
     def get_default_branch(url : String, branch : String?, arch : String?, commit : String?)
       query_params["arch"] = Api.arch unless arch.presence

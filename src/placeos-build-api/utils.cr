@@ -31,6 +31,36 @@ module PlaceOS::Api
     "#{repo_uri}#{branch}/#{executable_name(driver_source, arch, commit)}"
   end
 
+  # Only http(s) repositories on an allowed host can be built. This rejects
+  # local paths, `file://` and other transports that would let a caller read
+  # or execute things on the build host.
+  def self.valid_repository_url?(url : String) : Bool
+    uri = URI.parse(url)
+    return false unless uri.scheme.in?("https", "http")
+    host = uri.host.presence.try(&.downcase)
+    return false unless host
+    return true if GIT_ALLOWED_HOSTS.empty?
+
+    GIT_ALLOWED_HOSTS.any? do |allowed|
+      allowed.starts_with?("*.") ? host.ends_with?(allowed.lchop('*')) : host == allowed
+    end
+  rescue URI::Error
+    false
+  end
+
+  # Cheap TCP connect so unreachable hosts fail in seconds rather than tying
+  # up a build slot until git's (multi-minute) connect timeout expires.
+  def self.repository_reachable?(url : String) : Bool
+    uri = URI.parse(url)
+    host = uri.host.presence
+    return false unless host
+    port = uri.port || URI.default_port(uri.scheme.to_s) || 443
+    TCPSocket.new(host, port, dns_timeout: GIT_CONNECT_TIMEOUT, connect_timeout: GIT_CONNECT_TIMEOUT).close
+    true
+  rescue
+    false
+  end
+
   def self.repository(uri : String, branch : String? = nil, username : String? = nil, password : String? = nil)
     GitRepository.new(uri, branch: branch, username: username, password: password)
   end
