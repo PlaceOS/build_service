@@ -42,20 +42,20 @@ module PlaceOS::Api
       client.get_object(AWS_S3_BUCKET, name)
     end
 
-    def put(driver_name : String, binary : IO, meta_name : String, meta : IO, defaults_name : String, defaults : IO)
+    # Uploads the driver binaries (S3 name => local path), one per architecture,
+    # and the metadata and defaults they share
+    def put(drivers : Hash(String, String), meta_name : String, meta : String, defaults_name : String, defaults : String) : Nil
       uploader = Awscr::S3::FileUploader.new(client)
-      uploader.upload(AWS_S3_BUCKET, driver_name, binary)
+      drivers.each do |driver_name, binary_path|
+        File.open(binary_path) { |binary| uploader.upload(AWS_S3_BUCKET, driver_name, binary) }
+        dinfo = DriverInfo.new(driver_name, head(driver_name).headers)
+        dinfo.set_metadata(meta)
+        dinfo.set_defaults(defaults)
+        @@cache[driver_name] = dinfo
+      end
       headers = {"Content-Type" => "application/json"}
-      resp = head(driver_name)
-      dinfo = DriverInfo.new(driver_name, resp.headers)
-      dinfo.set_metadata(meta.gets_to_end)
-      dinfo.set_defaults(defaults.gets_to_end)
-      @@cache[driver_name] = dinfo
-      meta.rewind
       client.put_object(AWS_S3_BUCKET, object: meta_name, body: meta, headers: headers)
-      defaults.rewind
       client.put_object(AWS_S3_BUCKET, object: defaults_name, body: defaults, headers: headers)
-      dinfo
     end
 
     record LinkData, size : Int64, md5 : String, modified : Time, url : String, link_expiry : Time do

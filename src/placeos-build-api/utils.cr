@@ -3,20 +3,6 @@ require "file_utils"
 require "./compiler"
 
 module PlaceOS::Api
-  def self.build_driver(repository : String, branch : String, source_file : String, arch : String, commit : String? = nil,
-                        username : String? = nil, password : String? = nil)
-    path, driver_binary = compiler.compile(repository, branch, source_file, arch, commit, username, password)
-    result = RunFrom.run_from(path, "./#{driver_binary}", {"-m"})
-    raise Api::Error.new("Unable to retrieve metadata. #{result.output}") unless result.status.success?
-    driver_s3_name = executable_name(repository, branch, source_file, arch, commit)
-    meta_s3_name = executable_name(repository, branch, source_file, "meta", commit)
-    File.open(File.join(path, driver_binary)) do |driver|
-      with_s3(&.put(driver_s3_name, driver, meta_s3_name, result.output)).get_resp
-    end
-  ensure
-    path.try { |dir| FileUtils.rm_r(dir) } rescue nil
-  end
-
   # Generate driver binary name
   def self.executable_name(driver_source, arch, commit)
     driver_source = driver_source.rchop(".cr").gsub(/\/|\./, "_")

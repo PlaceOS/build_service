@@ -139,6 +139,13 @@ module PlaceOS::Api
           json.has_key?(k).should be_true
         end
 
+        # every architecture is built, cross-compiled when it isn't this host's
+        Api.build_arches.size.should eq(Api::TARGET_TRIPLES.size) if ENV["EXPECT_CROSS_COMPILE"]?
+        Api.build_arches.each do |build_arch|
+          resp = client.get("#{namespace}/#{build_arch}/compiled/#{uri}?#{params}")
+          resp.status_code.should eq 200
+        end
+
         endpoint = PlaceOS::Api::AWS_S3_ENDPOINT
         endpoint.should_not be_nil
         json["url"].as_s.should start_with(endpoint.to_s)
@@ -170,6 +177,23 @@ module PlaceOS::Api
           resp.status_code.should eq 202
           task2 = TaskStatus.from_json(resp.body)
           task2.id.should eq(task.id)
+        end
+      end
+
+      it "should share a task between requests for different architectures" do
+        prms = HTTP::Params{
+          "url"    => "https://github.com/placeos/private-drivers",
+          "branch" => "master",
+          "commit" => "multiarchrequest",
+        }
+
+        with_paused_task_runner do
+          ids = Api::TARGET_TRIPLES.keys.map do |build_arch|
+            resp = client.post("#{namespace}/#{build_arch}/#{uri}?#{prms}")
+            resp.status_code.should eq 202
+            TaskStatus.from_json(resp.body).id
+          end
+          ids.uniq.size.should eq 1
         end
       end
 

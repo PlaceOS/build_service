@@ -28,6 +28,8 @@ services:
       SG_ENV: ${SG_ENV:-development}
       SPEC_ARGUMENTS: ""
       TIMEOUT: 200
+      # the test image includes the cross-compilation sysroot
+      EXPECT_CROSS_COMPILE: "true"
       OTEL_CRYSTAL_DISABLE_INSTRUMENTATION_HTTP_CLIENT: "false"
 
   # minio no longer publishes images, pgsty/minio is a maintained build of it

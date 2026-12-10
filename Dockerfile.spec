@@ -20,6 +20,10 @@ RUN apk add --no-cache \
     xz-dev && \
     ln -sf /usr/lib/libsqlite3.so.0 /usr/lib/libsqlite3.so
 
+# Drivers are cross-compiled for the other platform too, see Dockerfile
+COPY docker/cross-sysroot.sh /tmp/cross-sysroot.sh
+RUN sh /tmp/cross-sysroot.sh && rm /tmp/cross-sysroot.sh
+
 # - Add watchexec for running tests on change
 # hadolint ignore=DL3018
 RUN apk add \

@@ -27,7 +27,7 @@ module PlaceOS::Api
   def self.add_task(repository : String, branch : String, source_file : String, arch : String, commit : String,
                     username : String? = nil, password : String? = nil, force = false) : TaskStatus
     task_lock.synchronize do
-      csum = checksum(repository, source_file, branch, commit, arch)
+      csum = checksum(repository, source_file, branch, commit)
       if force
         # When forcing a re-compile, supersede any still-pending task for the
         # same checksum so we don't end up running the cached request and the
@@ -77,11 +77,13 @@ module PlaceOS::Api
     task_runner.has?(id, pending_only)
   end
 
-  def self.checksum(repository, source_file, branch, commit, arch)
+  # Identifies a build. Excludes the requested architecture as every build
+  # produces all of them, so requests for any architecture share a task.
+  def self.checksum(repository, source_file, branch, commit)
     str = String.build do |sb|
       sb << repository
       sb << source_file
-      sb << branch << commit << arch
+      sb << branch << commit
     end
     Digest::CRC32.checksum(str.downcase)
   end
@@ -192,25 +194,26 @@ module PlaceOS::Api
         @state = State::Running
         @message = "Compiling driver #{source_file}"
         log
-        path, driver_binary = Api.compiler.compile(repository, branch, source_file, arch, commit, username, password)
+        build = Api.compiler.compile(repository, branch, source_file, commit, username, password)
+        path = build.path
         @message = "Compilation completed. Retrieving driver metadata & defaults"
         log
-        meta = RunFrom.run_from(path, "./#{driver_binary}", {"-m"})
+        # Metadata and defaults don't vary by architecture, and only the native
+        # binary can run here, so they're shared by all the builds
+        native_binary = "./#{build.binaries[Api.arch]}"
+        meta = RunFrom.run_from(path, native_binary, {"-m"})
         raise Api::Error.new("Unable to retrieve metadata. #{meta.output}") unless meta.status.success?
-        defaults = RunFrom.run_from(path, "./#{driver_binary}", {"-d"})
+        defaults = RunFrom.run_from(path, native_binary, {"-d"})
         raise Api::Error.new("Unable to retrieve defaults. #{defaults.output}") unless defaults.status.success?
 
-        @message = "Metadata & defaults retrieval complete. Uploading driver to remote storage"
+        @message = "Metadata & defaults retrieval complete. Uploading drivers (#{build.binaries.keys.join(", ")}) to remote storage"
         log
-        driver_s3_name = Api.executable_name(repository, branch, source_file, arch, commit)
+        drivers = build.binaries.keys.to_h do |build_arch|
+          {Api.executable_name(repository, branch, source_file, build_arch, commit), build.binary_path(build_arch)}
+        end
         meta_s3_name = Api.executable_name(repository, branch, source_file, "meta", commit)
         defaults_s3_name = Api.executable_name(repository, branch, source_file, "defaults", commit)
-        driver = IO::Memory.new
-        File.open(File.join(path, driver_binary)) do |io|
-          IO.copy(io, driver)
-        end
-        driver.rewind
-        Api.with_s3(&.put(driver_s3_name, driver, meta_s3_name, meta.output, defaults_s3_name, defaults.output)).get_resp
+        Api.with_s3(&.put(drivers, meta_s3_name, meta.output.to_s, defaults_s3_name, defaults.output.to_s))
       end
       @state = State::Done
       @message = "Driver #{source_file} compilation completed"
@@ -226,7 +229,9 @@ module PlaceOS::Api
 
     def compile_required?
       return true if force_compile?
-      Api.with_s3 &.compiled?(source_file, arch, repository, commit, branch).nil?
+      Api.with_s3 do |s3|
+        Api.build_arches.any? { |build_arch| s3.compiled?(source_file, build_arch, repository, commit, branch).nil? }
+      end
     end
 
     def done?
@@ -239,14 +244,7 @@ module PlaceOS::Api
     end
 
     def checksum
-      @checksum ||= begin
-        str = String.build do |sb|
-          sb << repository
-          sb << source_file
-          sb << branch << commit << arch
-        end
-        Digest::CRC32.checksum(str.downcase)
-      end
+      @checksum ||= Api.checksum(repository, source_file, branch, commit)
     end
 
     def update_status

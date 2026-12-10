@@ -32,6 +32,10 @@ module PlaceOS::Api
   # How long to wait when checking a git host is reachable before queuing a build
   GIT_CONNECT_TIMEOUT = (ENV["GIT_CONNECT_TIMEOUT"]? || 5).to_i.seconds
 
+  # Holds a sysroot per architecture drivers can be cross-compiled for, i.e.
+  # `/opt/sysroot/aarch64` on amd64 hosts. See docker/cross-sysroot.sh
+  CROSS_SYSROOT_PATH = ENV["CROSS_SYSROOT_PATH"]? || "/opt/sysroot"
+
   PARALELL_JOBS           = (ENV["PARALELL_JOBS"]? || 1).to_i
   ALLOWED_FAILED_ATTEMPTS = (ENV["ALLOWED_FAILED_ATTEMPTS"]? || 2).to_i
 

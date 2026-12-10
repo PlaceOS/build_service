@@ -44,6 +44,12 @@ RUN apk update && apk upgrade && apk add --no-cache \
     xz-dev \
     dash
 
+# Drivers are built for both amd64 and arm64: natively for this platform and
+# cross-compiled for the other, linked by clang + lld against a sysroot of the
+# other platform's static libraries (/opt/sysroot/<arch>)
+COPY docker/cross-sysroot.sh /tmp/cross-sysroot.sh
+RUN sh /tmp/cross-sysroot.sh && rm /tmp/cross-sysroot.sh
+
 # Install shards for caching
 COPY shard.* .
 RUN shards install --production --ignore-crystal-version --skip-postinstall --skip-executables
@@ -72,6 +78,7 @@ SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 #     e.g. libgmp.a which crystal always links, contain LTO bytecode).
 #     No cc1: C is never compiled, only linked
 #   * static libraries and C runtime objects to link static driver binaries
+#   * clang, lld and the other platform's sysroot, to cross-compile drivers
 #   * shared libraries the above executables load
 # hadolint ignore=SC2016
 RUN R=/rootfs \
@@ -85,6 +92,7 @@ RUN R=/rootfs \
         "$R/usr/lib" \
         "$R/usr/share" \
         "$R/usr/libexec" \
+        "$R/opt" \
         "$R/usr/${TRIPLE}/bin" \
         "$R${GCC_LIB}" \
         "$R${GCC_LIBEXEC}" \
@@ -132,6 +140,13 @@ RUN R=/rootfs \
         fi; \
         done \
     && cp /usr/lib/libgcc_s.so /usr/lib/libgcc_s.so.1 "$R/usr/lib/" \
+    # cross-compilation: the other platform's sysroot and lld (/opt/sysroot),
+    # plus clang as the link driver. Their shared libraries are picked up below
+    && cp -a /opt/sysroot "$R/opt/" \
+    && CLANG="$(readlink -f /usr/bin/clang)" \
+    && mkdir -p "$R$(dirname "$CLANG")" \
+    && cp "$CLANG" "$R$CLANG" \
+    && ln -s "$CLANG" "$R/usr/bin/clang" \
     # git helpers (https transport etc) and templates
     && cp -a /usr/libexec/git-core "$R/usr/libexec/" \
     && mkdir -p "$R/usr/share/git-core" \
@@ -143,8 +158,13 @@ RUN R=/rootfs \
         | grep '^/' \
         | sort -u \
         | while read -r lib; do \
-            mkdir -p "$R$(dirname "$lib")"; \
-            cp -L "$lib" "$R$lib"; \
+            # copy each library once, other paths to it (i.e. libLLVM via
+            # both /usr/lib and /usr/lib/llvm*/lib) become symlinks. The
+            # path may already resolve to the copy, /lib is /usr/lib
+            target="$(readlink -f "$lib")"; \
+            mkdir -p "$R$(dirname "$target")" "$R$(dirname "$lib")"; \
+            [ -e "$R$target" ] || cp "$target" "$R$target"; \
+            [ -e "$R$lib" ] || ln -s "$target" "$R$lib"; \
             done \
     # the musl loader. `crystal` runs `ldd --version` to detect the host libc
     # (without it, it assumes a -gnu target); the loader acts as ldd when
