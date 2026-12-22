@@ -2,11 +2,11 @@ version: 2.0
 shards:
   action-controller:
     git: https://github.com/spider-gazelle/action-controller.git
-    version: 9.6.1
+    version: 9.6.2
 
   ameba:
     git: https://github.com/veelenga/ameba.git
-    version: 1.7.0
+    version: 1.7.1
 
   awscr-s3:
     git: https://github.com/taylorfinnell/awscr-s3.git
@@ -22,7 +22,7 @@ shards:
 
   connect-proxy:
     git: https://github.com/spider-gazelle/connect-proxy.git
-    version: 2.0.6
+    version: 2.1.0
 
   cron_parser:
     git: https://github.com/kostya/cron_parser.git
@@ -65,8 +65,8 @@ shards:
     version: 2.1.4
 
   lucky_router:
-    git: https://github.com/luckyframework/lucky_router.git
-    version: 0.6.3+git.commit.71e6f9227fcad323eee97c85c0dd469db1350254
+    git: https://github.com/stakach/lucky_router.git
+    version: 0.6.3+git.commit.e9509ad719860ac16d1d7f66e10517183c12cb7d
 
   placeos-log-backend:
     git: https://github.com/place-labs/log-backend.git
